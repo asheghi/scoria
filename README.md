@@ -8,7 +8,7 @@ One Python file, standard library only, plus a static page. Nothing to build or 
 
 ## What it shows
 
-- **Decode and prefill**: the live rate while a request runs, the last request's rate when idle, five minutes of history, and the server's lifetime means.
+- **Decode and prefill**: the live rate while a request runs, the last request's rate when idle, and the server's lifetime means. The charts use a log time axis: the last ten seconds take the right third, the rest of the five minutes folds into the left, and everything slides continuously as time passes.
 - **VRAM**: a honeycomb of the card's memory, one cell per 1/96th. On Avalon it is split into weights, expert cache, KV cache, compute and other, from Avalon's `/metrics`, and cells flash on expert-cache misses. On other servers it shows used and free.
 - **Requests**: one row per request with prompt and cached tokens, prefill and decode tok/s, output tokens, draft acceptance and duration. Rows come from `/slots` and are filled in with exact timings from the server log.
 - **Slots**: the context window of each slot (cached, read, generated) and its current rate.

@@ -40,18 +40,44 @@ function clock(t) {
 }
 function u(v, unit) { return v == null ? "-" : v + '<span class="u">' + unit + "</span>"; }
 
-/* ---------- charts: SVG in a 1000x100 box, stretched; strokes keep their width ---------- */
+/* ---------- live charts ----------
+   Time runs on a log scale: the newest seconds take the right of the chart and older data folds into the left, so one chart
+   shows both the last moments and the last five minutes. The charts redraw every animation frame against the client clock, so
+   the data slides and compresses continuously; samples arrive slightly ahead of the drawn "now" and slide in from the edge. */
+const TAU = 4;      // seconds: the scale is near-linear for ages below this, logarithmic beyond
+const LAG = 1.2;    // seconds the drawn "now" trails the newest sample, so new data slides in instead of popping
+const LIVE = {};    // element id -> { key, opt }
+let clockOffset = 0;
+const clientNow = () => Date.now() / 1000 + clockOffset;
+function ageX(age, W) {
+  const L = Math.log1p(W / TAU);
+  return age >= 0 ? 1000 * (1 - Math.log1p(age / TAU) / L) : 1000 * (1 + -age / (TAU * L));
+}
+function chart(id, key, opt) { LIVE[id] = { key, opt }; drawChart(id); }
+function drawChart(id) {
+  const spec = LIVE[id], el = document.getElementById(id);
+  if (!spec || !el || !el.isConnected) return;
+  lineChart(el, st.series[spec.key] || [], spec.opt);
+}
 function lineChart(el, pts, opt) {
-  const t1 = opt.t1, t0 = t1 - opt.window;
+  const W = opt.window, t1 = clientNow() - LAG, t0 = t1 - W;
   const vals = pts.filter((p) => p[0] >= t0 && p[1] != null).map((p) => p[1]);
-  let max = opt.max ?? Math.max(...vals, opt.floor ?? 1);
-  if (!opt.max) max = niceMax(max);
-  const X = (t) => ((t - t0) / opt.window) * 1000, Y = (v) => 100 - (Math.min(v, max) / max) * 100;
-  let d = "", area = "", run = [];
+  let max = opt.max ?? niceMax(Math.max(...vals, opt.floor ?? 1));
+  const Y = (v) => 100 - (Math.min(v, max) / max) * 100;
+  let d = "", area = "", run = [], newest = null, tip = null;
   const flush = () => {
     if (!run.length) return;
-    if (run.length === 1) run.push([run[0][0] + 1.5, run[0][1]]);
-    const xy = smooth(run, opt.smooth ?? 3).map((p) => [X(p[0]), Y(p[1])]);
+    // average the samples that fall into the same few units of width: old data, folded tight, is smoothed more
+    const buckets = new Map();
+    for (const p of smooth(run, opt.smooth ?? 3)) {
+      const x = ageX(t1 - p[0], W), b = Math.round(x / 4);
+      const e = buckets.get(b) || [0, 0, 0];
+      e[0] += x; e[1] += p[1]; e[2]++;
+      buckets.set(b, e);
+    }
+    let xy = [...buckets.values()].map((e) => [e[0] / e[2], Y(e[1] / e[2])]);
+    if (xy.length === 1) xy.push([xy[0][0] + 3, xy[0][1]]);
+    tip = xy[xy.length - 1];
     const curve = spline(xy);
     d += "M" + xy[0][0].toFixed(1) + "," + xy[0][1].toFixed(1) + curve;
     area += "M" + xy[0][0].toFixed(1) + ",100L" + xy[0][0].toFixed(1) + "," + xy[0][1].toFixed(1) + curve + "L" + xy[xy.length - 1][0].toFixed(1) + ",100Z";
@@ -61,20 +87,47 @@ function lineChart(el, pts, opt) {
   for (const p of pts) {
     if (p[0] < t0) continue;
     if (p[1] == null || (prevT != null && p[0] - prevT > (opt.gap ?? 5))) flush();
-    if (p[1] != null) run.push(p);
+    if (p[1] != null) { run.push(p); newest = p; }
     prevT = p[0];
   }
   flush();
+  // build the SVG once per element; later frames only change attributes
   const c = opt.color || "var(--accent)";
-  const gid = "g" + el.id.replace(/\W/g, "");
-  const grid = [0.5, 1].map((f) => `<line x1="0" x2="1000" y1="${100 - f * 100}" y2="${100 - f * 100}" stroke="var(--line-soft)" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join("");
-  el.innerHTML =
-    `<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>` +
-    grid + `<line x1="0" x2="1000" y1="100" y2="100" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"/>` +
-    (opt.area !== false ? `<path d="${area}" fill="url(#${gid})"/>` : "") +
-    `<path d="${d}" fill="none" stroke="${c}" stroke-width="${opt.width || 1.6}" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>` +
-    (opt.ticks !== false ? `<span class="tk" style="top:0">${opt.fmt ? opt.fmt(max) : tok(max)}</span><span class="tk" style="top:50%">${opt.fmt ? opt.fmt(max / 2) : tok(max / 2)}</span>` : "") +
-    (opt.xl ? `<div class="xl"><span>${opt.xl[0]}</span><span>${opt.xl[1]}</span></div>` : "");
+  if (!el._c || el._c.color !== c) {
+    const gid = "g" + el.id.replace(/\W/g, "");
+    const marks = (opt.marks ?? [[10, "10s"], [60, "1m"]]);
+    el.innerHTML =
+      `<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>` +
+      [0.5, 1].map((f) => `<line x1="0" x2="1000" y1="${100 - f * 100}" y2="${100 - f * 100}" stroke="var(--line-soft)" vector-effect="non-scaling-stroke"/>`).join("") +
+      marks.map(([a]) => `<line x1="${ageX(a, W).toFixed(1)}" x2="${ageX(a, W).toFixed(1)}" y1="0" y2="100" stroke="var(--line-soft)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke"/>`).join("") +
+      `<line x1="0" x2="1000" y1="100" y2="100" stroke="var(--line)" vector-effect="non-scaling-stroke"/>` +
+      (opt.area !== false ? `<path class="a" fill="url(#${gid})"/>` : "") +
+      `<path class="l" fill="none" stroke="${c}" stroke-width="${opt.width || 1.6}" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>` +
+      `<i class="dot" style="background:${c};color:${c}"></i>` +
+      (opt.ticks !== false ? `<span class="tk" style="top:0"></span><span class="tk" style="top:50%"></span>` : "") +
+      (opt.xl !== false ? `<div class="xl"><span style="left:0">${opt.span || "5m"}</span>${marks.map(([a, l]) => `<span style="left:${ageX(a, W) / 10}%">${l}</span>`).join("")}<span style="left:100%">now</span></div>` : "");
+    el._c = { color: c, a: el.querySelector("path.a"), l: el.querySelector("path.l"), dot: el.querySelector(".dot"), tk: el.querySelectorAll(".tk"), max: null };
+  }
+  const C = el._c;
+  if (C.a) C.a.setAttribute("d", area);
+  C.l.setAttribute("d", d);
+  if (C.tk.length && C.max !== max) {
+    const f = opt.fmt || tok;
+    C.tk[0].textContent = f(max); C.tk[1].textContent = f(max / 2); C.max = max;
+  }
+  // a dot rides the newest sample while it is fresh
+  const age = newest ? t1 - newest[0] : Infinity;
+  if (age >= 0 && age < 4) {
+    const f = tip[0] / 1000, y = tip[1];
+    C.dot.style.left = `calc(var(--cw) * ${f.toFixed(4)})`; C.dot.style.top = y + "%"; C.dot.style.opacity = age < 2.5 ? 1 : (4 - age) / 1.5;
+  } else C.dot.style.opacity = 0;
+}
+function animate() {
+  if (!document.hidden) for (const id of Object.keys(LIVE)) {
+    if (!document.getElementById(id)) { delete LIVE[id]; continue; }
+    drawChart(id);
+  }
+  setTimeout(() => requestAnimationFrame(animate), 33);
 }
 /* centred moving average over k samples, then a monotone cubic path through the points (no overshoot) */
 function smooth(run, k) {
@@ -148,6 +201,7 @@ function merge(s, full) {
   st.newLogs = (s.logs || []).length + (s.kernel || []).length;
   st.logSeq = s.log_seq; st.kernSeq = s.kernel_seq;
   st.snap = s;
+  clockOffset = s.now - Date.now() / 1000;
 }
 
 /* ---------- render ---------- */
@@ -232,8 +286,9 @@ function hero(s) {
   // decode
   const dv = $("dec-v"), pv = $("pre-v");
   let dsub = "", psub = "";
-  if (L.state === "generating") {
-    const r = recent("decode") ?? L.decode;
+  const liveDec = recent("decode") ?? (L.decode || null);
+  if (L.state === "generating" && liveDec) {
+    const r = liveDec;
     dv.innerHTML = rate(r) + "<small>tok/s</small>";
     dv.className = "v big live";
     if (live) dsub = `task ${live.task} · ${num(live.decoded)} tokens`;
@@ -251,8 +306,9 @@ function hero(s) {
   $("dec-sub").textContent = dsub;
   $("dec-k").textContent = m.predicted_seconds_total ? "mean " + rate(m.predicted_total / m.predicted_seconds_total) + " tok/s" : "";
   // prefill
-  if (L.state === "reading") {
-    const r = recent("prefill") ?? L.prefill;
+  const livePre = recent("prefill") ?? (L.prefill || null);
+  if (L.state === "reading" && livePre) {
+    const r = livePre;
     pv.innerHTML = rate(r) + "<small>tok/s</small>";
     pv.className = "v mid live";
     if (live) psub = `${tok(live.processed)} / ${tok(Math.max(0, live.prompt - live.cached))} new · ${tok(live.cached)} cached`;
@@ -266,8 +322,8 @@ function hero(s) {
   $("pre-sub").textContent = psub;
   $("pre-k").textContent = m.prompt_seconds_total ? "mean " + rate(m.prompt_tokens_total / m.prompt_seconds_total) + " tok/s" : "";
   const W = 300;
-  lineChart($("dec-chart"), st.series.decode || [], { t1, window: W, xl: ["-5 min", "now"], fmt: (v) => num(v) });
-  lineChart($("pre-chart"), st.series.prefill || [], { t1, window: W, xl: ["-5 min", "now"], color: "var(--ember-hot)", fmt: (v) => tok(v), smooth: 5, gap: 12 });
+  chart("dec-chart", "decode", { window: W, fmt: (v) => num(v) });
+  chart("pre-chart", "prefill", { window: W, color: "var(--ember-hot)", fmt: (v) => tok(v), smooth: 5, gap: 12 });
 }
 
 /* ---------- VRAM honeycomb ---------- */
@@ -476,13 +532,13 @@ function hardware(s) {
     `<dl class="kv">${kv("Swap", bytes(sy.swap_used || 0))}${kv("Uptime", dur(sy.uptime))}</dl>${avalon}</div>`;
   $("p-hw").innerHTML = `<div class="hw"><div class="gpus" style="--n:${Math.min(2, s.gpus.length || 1)}">${gpus || `<div class="empty">No GPU telemetry (${s.gpu_source ? s.gpu_source : "amd-smi, nvidia-smi and the amdgpu sysfs not found"}).</div>`}</div>${side}</div>`;
   for (const g of s.gpus) {
-    const i = g.index, o = { t1, window: W, area: true, gap: 5 };
-    lineChart($(`sp-u${i}`), st.series[`gpu${i}.util`] || [], { ...o, max: 100, ticks: false, color: "var(--accent)" });
-    lineChart($(`sp-p${i}`), st.series[`gpu${i}.power`] || [], { ...o, max: g.power_cap || undefined, ticks: false, color: "var(--ember-hot)" });
-    lineChart($(`sp-t${i}`), st.series[`gpu${i}.temp`] || [], { ...o, max: 100, ticks: false, color: "var(--sulfur)" });
-    lineChart($(`sp-v${i}`), st.series[`gpu${i}.vram_used`] || [], { ...o, max: g.vram_total || undefined, ticks: false, color: "var(--glass)" });
+    const i = g.index, o = { window: W, gap: 5, ticks: false, xl: false };
+    chart(`sp-u${i}`, `gpu${i}.util`, { ...o, max: 100, color: "var(--accent)" });
+    chart(`sp-p${i}`, `gpu${i}.power`, { ...o, max: g.power_cap || undefined, color: "var(--ember-hot)" });
+    chart(`sp-t${i}`, `gpu${i}.temp`, { ...o, max: 100, color: "var(--sulfur)" });
+    chart(`sp-v${i}`, `gpu${i}.vram_used`, { ...o, max: g.vram_total || undefined, color: "var(--glass)" });
   }
-  lineChart($("sp-cpu"), st.series.cpu || [], { t1, window: W, max: 100, ticks: false, color: "var(--m-weights)" });
+  chart("sp-cpu", "cpu", { window: W, max: 100, ticks: false, xl: false, color: "var(--m-weights)" });
 }
 
 let logRendered = 0;
@@ -546,6 +602,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   window.addEventListener("resize", () => { mapGeo = null; render(); });
   poll(true);
+  animate();
   let n = 0;
   setInterval(() => { n++; poll(n % 120 === 0); }, 1000);
 });
