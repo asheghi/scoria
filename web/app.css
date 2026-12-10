@@ -133,7 +133,7 @@ td.rate { color: var(--fg); font-weight: 500; }
 .kv dd { font: 400 13px/1.3 var(--font-mono); color: var(--fg); text-align: right; white-space: nowrap; }
 .kv dd .u { font-size: 11px; margin-left: 4px; }
 .fixed h3:not(:first-child), .side h3:not(:first-child) { margin-top: 18px; }
-.cx { position: relative; height: 120px; margin: 14px 0 24px; }
+.cx { position: relative; height: 84px; margin: 18px 0 20px; }
 .cx svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .lg { display: flex; gap: 14px; font: 400 11px/1 var(--font-mono); color: var(--fg-3); }
 .lg span { display: flex; align-items: center; gap: 6px; }

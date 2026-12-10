@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 VERSION = "0.1.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
+RATE_WINDOW = 3.0  # seconds the live rates are averaged over
 HISTORY = 600  # one-second samples kept for the charts (10 minutes)
 
 
@@ -144,7 +145,7 @@ class Llama(threading.Thread):
         self.model = model
         self.interval = interval
         self.last_props = 0
-        self.prev = {}     # slot id -> (t, id_task, n_decoded, n_processed)
+        self.prev = {}     # slot id -> deque of (t, id_task, n_decoded, n_processed), the last few seconds
         self.open = set()  # tasks seen running
         S.server["url"] = self.url
 
@@ -271,7 +272,10 @@ class Llama(threading.Thread):
             n_prompt = s.get("n_prompt_tokens", 0) or 0
             n_done = s.get("n_prompt_tokens_processed", 0) or 0
             n_cache = s.get("n_prompt_tokens_cache", 0) or 0
-            pt = self.prev.get(sid)
+            hist = self.prev.setdefault(sid, collections.deque(maxlen=32))
+            while hist and (hist[0][1] != task or t - hist[0][0] > RATE_WINDOW):
+                hist.popleft()
+            pt = hist[0] if hist else None
             d_rate = p_rate = None
             phase = "idle"
             if proc:
@@ -282,7 +286,8 @@ class Llama(threading.Thread):
                     reading = True
                     if todo:
                         progress = (n_done, todo)
-                if pt and pt[1] == task and t > pt[0]:
+                # rates over the last RATE_WINDOW seconds, so one quiet poll does not read as a stall
+                if pt and t - pt[0] > 0.5:
                     dt = t - pt[0]
                     if n_dec > pt[2]:
                         d_rate = (n_dec - pt[2]) / dt
@@ -296,7 +301,7 @@ class Llama(threading.Thread):
                         rec["first_token"] = t
                 dec_rate += d_rate or 0
                 pre_rate += p_rate or 0
-            self.prev[sid] = (t, task, n_dec, n_done)
+            hist.append((t, task, n_dec, n_done))
             live_slots.append({
                 "id": sid, "phase": phase, "task": task, "n_ctx": s.get("n_ctx"),
                 "prompt": n_prompt, "cached": n_cache, "processed": n_done, "decoded": n_dec,
@@ -318,8 +323,9 @@ class Llama(threading.Thread):
             S.slots = live_slots
             S.live = {"state": state, "decode": dec_rate if busy else None, "prefill": pre_rate if busy else None,
                       "progress": progress, "deferred": m.get("deferred")}
-            S.series["decode"].add(t, dec_rate if busy and (dec_rate or state == "generating") else None)
-            S.series["prefill"].add(t, pre_rate if busy and (pre_rate or state == "reading") else None)
+            # a zero right after a phase starts only means the window has no data yet: leave it out, not on the floor
+            S.series["decode"].add(t, dec_rate if busy and dec_rate > 0 else None)
+            S.series["prefill"].add(t, pre_rate if busy and pre_rate > 0 else None)
             for task in finished:
                 rec = upsert(task, status="done")
                 rec.setdefault("end", rec.get("last", t))

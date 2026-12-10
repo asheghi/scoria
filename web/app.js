@@ -51,8 +51,10 @@ function lineChart(el, pts, opt) {
   const flush = () => {
     if (!run.length) return;
     if (run.length === 1) run.push([run[0][0] + 1.5, run[0][1]]);
-    d += "M" + run.map((p) => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join("L");
-    area += "M" + X(run[0][0]).toFixed(1) + ",100L" + run.map((p) => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join("L") + "L" + X(run[run.length - 1][0]).toFixed(1) + ",100Z";
+    const xy = smooth(run, opt.smooth ?? 3).map((p) => [X(p[0]), Y(p[1])]);
+    const curve = spline(xy);
+    d += "M" + xy[0][0].toFixed(1) + "," + xy[0][1].toFixed(1) + curve;
+    area += "M" + xy[0][0].toFixed(1) + ",100L" + xy[0][0].toFixed(1) + "," + xy[0][1].toFixed(1) + curve + "L" + xy[xy.length - 1][0].toFixed(1) + ",100Z";
     run = [];
   };
   let prevT = null;
@@ -73,6 +75,31 @@ function lineChart(el, pts, opt) {
     `<path d="${d}" fill="none" stroke="${c}" stroke-width="${opt.width || 1.6}" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>` +
     (opt.ticks !== false ? `<span class="tk" style="top:0">${opt.fmt ? opt.fmt(max) : tok(max)}</span><span class="tk" style="top:50%">${opt.fmt ? opt.fmt(max / 2) : tok(max / 2)}</span>` : "") +
     (opt.xl ? `<div class="xl"><span>${opt.xl[0]}</span><span>${opt.xl[1]}</span></div>` : "");
+}
+/* centred moving average over k samples, then a monotone cubic path through the points (no overshoot) */
+function smooth(run, k) {
+  if (k <= 1 || run.length < 3) return run;
+  const h = Math.floor(k / 2);
+  return run.map((p, i) => {
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, i - h); j <= Math.min(run.length - 1, i + h); j++) { sum += run[j][1]; n++; }
+    return [p[0], sum / n];
+  });
+}
+function spline(p) {
+  const n = p.length;
+  if (n < 2) return "";
+  if (n === 2) return "L" + p[1][0].toFixed(1) + "," + p[1][1].toFixed(1);
+  const dx = [], m = [], tg = [];
+  for (let i = 0; i < n - 1; i++) { dx[i] = p[i + 1][0] - p[i][0] || 1e-6; m[i] = (p[i + 1][1] - p[i][1]) / dx[i]; }
+  tg[0] = m[0]; tg[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) tg[i] = m[i - 1] * m[i] <= 0 ? 0 : (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / m[i - 1] + (dx[i] + 2 * dx[i - 1]) / m[i]);
+  let d = "";
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d += "C" + (p[i][0] + h).toFixed(1) + "," + (p[i][1] + tg[i] * h).toFixed(1) + " " + (p[i + 1][0] - h).toFixed(1) + "," + (p[i + 1][1] - tg[i + 1] * h).toFixed(1) + " " + p[i + 1][0].toFixed(1) + "," + p[i + 1][1].toFixed(1);
+  }
+  return d;
 }
 function niceMax(v) {
   if (!(v > 0)) return 1;
@@ -240,7 +267,7 @@ function hero(s) {
   $("pre-k").textContent = m.prompt_seconds_total ? "mean " + rate(m.prompt_tokens_total / m.prompt_seconds_total) + " tok/s" : "";
   const W = 300;
   lineChart($("dec-chart"), st.series.decode || [], { t1, window: W, xl: ["-5 min", "now"], fmt: (v) => num(v) });
-  lineChart($("pre-chart"), st.series.prefill || [], { t1, window: W, xl: ["-5 min", "now"], color: "var(--ember-hot)", fmt: (v) => tok(v) });
+  lineChart($("pre-chart"), st.series.prefill || [], { t1, window: W, xl: ["-5 min", "now"], color: "var(--ember-hot)", fmt: (v) => tok(v), smooth: 5, gap: 12 });
 }
 
 /* ---------- VRAM honeycomb ---------- */
