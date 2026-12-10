@@ -57,14 +57,32 @@ function chart(id, key, opt) { LIVE[id] = { key, opt }; drawChart(id); }
 function drawChart(id) {
   const spec = LIVE[id], el = document.getElementById(id);
   if (!spec || !el || !el.isConnected) return;
-  lineChart(el, st.series[spec.key] || [], spec.opt);
+  lineChart(el, st.filled?.[spec.key] || st.series[spec.key] || [], spec.opt);
+}
+/* A request shorter than the server's 3 s rate window leaves no samples, or one. The log has its exact rate, so such a
+   request is drawn as a flat stretch at that rate over the time it ran. */
+function fillFromRequests(series, reqs, span) {
+  const add = [], spans = [];
+  for (const r of reqs) {
+    const sp = span(r);
+    if (!sp || sp[1] <= sp[0]) continue;
+    let real = 0;
+    for (const p of series) if (p[1] != null && p[0] >= sp[0] - 0.5 && p[0] <= sp[1] + 0.5) real++;
+    if (real >= 3) continue;  // the live samples already describe it
+    spans.push(sp);
+    const n = Math.max(2, Math.min(8, Math.round(sp[1] - sp[0]) + 1));
+    for (let i = 0; i < n; i++) add.push([sp[0] + ((sp[1] - sp[0]) * i) / (n - 1), sp[2]]);
+  }
+  if (!add.length) return series;
+  const inSpan = (t) => spans.some((sp) => t >= sp[0] - 0.5 && t <= sp[1] + 0.5);
+  return series.filter((p) => !inSpan(p[0])).concat(add).sort((a, b) => a[0] - b[0]);
 }
 function lineChart(el, pts, opt) {
   const W = opt.window, t1 = clientNow() - LAG, t0 = t1 - W;
   const vals = pts.filter((p) => p[0] >= t0 && p[1] != null).map((p) => p[1]);
   let max = opt.max ?? niceMax(Math.max(...vals, opt.floor ?? 1));
   const Y = (v) => 100 - (Math.min(v, max) / max) * 100;
-  let d = "", area = "", run = [], newest = null, tip = null;
+  let d = "", area = "", bridge = "", run = [], newest = null, tip = null, prevTip = null;
   const flush = () => {
     if (!run.length) return;
     // average the samples that fall into the same few units of width: old data, folded tight, is smoothed more
@@ -77,7 +95,10 @@ function lineChart(el, pts, opt) {
     }
     let xy = [...buckets.values()].map((e) => [e[0] / e[2], Y(e[1] / e[2])]);
     if (xy.length === 1) xy.push([xy[0][0] + 3, xy[0][1]]);
+    if (prevTip && prevTip.t > run[0][0] - (opt.bridge ?? 90))
+      bridge += "M" + prevTip.xy[0].toFixed(1) + "," + prevTip.xy[1].toFixed(1) + "L" + xy[0][0].toFixed(1) + "," + xy[0][1].toFixed(1);
     tip = xy[xy.length - 1];
+    prevTip = { t: run[run.length - 1][0], xy: tip };
     const curve = spline(xy);
     d += "M" + xy[0][0].toFixed(1) + "," + xy[0][1].toFixed(1) + curve;
     area += "M" + xy[0][0].toFixed(1) + ",100L" + xy[0][0].toFixed(1) + "," + xy[0][1].toFixed(1) + curve + "L" + xy[xy.length - 1][0].toFixed(1) + ",100Z";
@@ -102,15 +123,17 @@ function lineChart(el, pts, opt) {
       marks.map(([a]) => `<line x1="${ageX(a, W).toFixed(1)}" x2="${ageX(a, W).toFixed(1)}" y1="0" y2="100" stroke="var(--line-soft)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke"/>`).join("") +
       `<line x1="0" x2="1000" y1="100" y2="100" stroke="var(--line)" vector-effect="non-scaling-stroke"/>` +
       (opt.area !== false ? `<path class="a" fill="url(#${gid})"/>` : "") +
+      `<path class="b" fill="none" stroke="${c}" stroke-opacity=".38" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>` +
       `<path class="l" fill="none" stroke="${c}" stroke-width="${opt.width || 1.6}" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>` +
       `<i class="dot" style="background:${c};color:${c}"></i>` +
       (opt.ticks !== false ? `<span class="tk" style="top:0"></span><span class="tk" style="top:50%"></span>` : "") +
       (opt.xl !== false ? `<div class="xl"><span style="left:0">${opt.span || "5m"}</span>${marks.map(([a, l]) => `<span style="left:${ageX(a, W) / 10}%">${l}</span>`).join("")}<span style="left:100%">now</span></div>` : "");
-    el._c = { color: c, a: el.querySelector("path.a"), l: el.querySelector("path.l"), dot: el.querySelector(".dot"), tk: el.querySelectorAll(".tk"), max: null };
+    el._c = { color: c, a: el.querySelector("path.a"), b: el.querySelector("path.b"), l: el.querySelector("path.l"), dot: el.querySelector(".dot"), tk: el.querySelectorAll(".tk"), max: null };
   }
   const C = el._c;
   if (C.a) C.a.setAttribute("d", area);
   C.l.setAttribute("d", d);
+  C.b.setAttribute("d", bridge);
   if (C.tk.length && C.max !== max) {
     const f = opt.fmt || tok;
     C.tk[0].textContent = f(max); C.tk[1].textContent = f(max / 2); C.max = max;
@@ -202,6 +225,18 @@ function merge(s, full) {
   st.logSeq = s.log_seq; st.kernSeq = s.kernel_seq;
   st.snap = s;
   clockOffset = s.now - Date.now() / 1000;
+  st.filled = {
+    decode: fillFromRequests(st.series.decode || [], s.requests, (r) => {
+      const tm = r.timing || {};
+      if (!tm.eval_tps || r.end == null) return null;
+      return [r.end - (tm.eval_ms || 0) / 1000, r.end, tm.eval_tps];
+    }),
+    prefill: fillFromRequests(st.series.prefill || [], s.requests, (r) => {
+      const tm = r.timing || {};
+      if (!tm.prompt_tps || r.start == null || tm.prompt_n < 64) return null;  // a few tokens of prefill is noise, not a rate
+      return [r.start, r.start + (tm.prompt_ms || 0) / 1000, tm.prompt_tps];
+    }),
+  };
 }
 
 /* ---------- render ---------- */

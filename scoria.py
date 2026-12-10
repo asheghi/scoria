@@ -754,7 +754,7 @@ def snapshot(log_since=0, kern_since=0, full=True):
             "live": S.live,
             "requests": sorted((dict(r, timing=dict(r.get("timing", {}))) for r in S.reqs.values()
                                 if r.get("status") == "done" and "start" in r),
-                               key=lambda r: r["start"], reverse=True)[:100], "gpus": S.gpus, "gpu_source": S.gpu_source, "system": S.system,
+                               key=lambda r: r["start"], reverse=True)[:250], "gpus": S.gpus, "gpu_source": S.gpu_source, "system": S.system,
             "log_source": S.log_source, "kernel_source": S.kernel_source,
             "kernel_errors": S.kernel_errors,
             "logs": [l for l in S.logs if l["seq"] > log_since][-500:],
