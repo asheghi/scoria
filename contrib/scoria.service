@@ -1,0 +1,15 @@
+# systemd user unit: copy to ~/.config/systemd/user/scoria.service, adjust ExecStart, then
+#   systemctl --user daemon-reload && systemctl --user enable --now scoria
+[Unit]
+Description=Scoria dashboard for llama-server
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/scoria/scoria.py --listen 127.0.0.1:8090 --server http://127.0.0.1:8080 --log-file %h/ai-server/logs/llama-router.jsonl
+Restart=on-failure
+RestartSec=5
+Nice=10
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target

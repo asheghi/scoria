@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scoria</title>
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/geist-mono-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><img src="mark.svg" alt=""><span class="wordmark">Scoria</span></div>
+  <div class="crumb">
+    <span class="crumb-sep" aria-hidden="true">/</span>
+    <span class="model" id="model">connecting</span>
+    <span class="chip" id="build" hidden></span>
+  </div>
+  <span class="grow"></span>
+  <span class="sp">
+    <span class="lab"><span class="state" id="state" data-s="offline">Connecting</span><span class="state pct" id="pct" hidden></span></span>
+    <span class="pbar" id="pbar" hidden><i></i></span>
+  </span>
+  <span class="where" id="host"></span>
+</header>
+
+<main>
+  <section class="hero" aria-label="Speed and memory">
+    <div class="col dec">
+      <div class="hd"><div class="k">Decode <span id="dec-k"></span></div><div class="v big idle" id="dec-v">-</div><div class="sub" id="dec-sub"></div></div>
+      <div class="ch big" id="dec-chart"></div>
+    </div>
+    <div class="col pc">
+      <div class="hd"><div class="k">Prefill <span id="pre-k"></span></div><div class="v mid idle" id="pre-v">-</div><div class="sub" id="pre-sub"></div></div>
+      <div class="ch big" id="pre-chart"></div>
+    </div>
+    <div class="col mem">
+      <div class="k" id="mem-h">VRAM</div>
+      <div class="leg" id="mem-leg"></div>
+      <div class="map" id="mem-map"></div>
+      <div class="key" id="mem-key"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Details">
+    <nav class="tabs" aria-label="Details">
+      <div id="tabs" role="tablist">
+        <button type="button" role="tab" data-t="req" aria-selected="true">Requests <em id="n-req"></em></button>
+        <button type="button" role="tab" data-t="slots" aria-selected="false">Slots <em id="n-slots"></em></button>
+        <button type="button" role="tab" data-t="hw" aria-selected="false">Hardware <em id="n-hw"></em></button>
+        <button type="button" role="tab" data-t="logs" aria-selected="false">Logs <em id="n-logs"></em></button>
+      </div>
+      <span class="grow"></span>
+      <div class="tog" id="lfilter" role="group" aria-label="Log level" hidden>
+        <button type="button" data-f="all" aria-pressed="true">All</button><span aria-hidden="true">·</span><button type="button" data-f="warn" aria-pressed="false">Warnings</button><span aria-hidden="true">·</span><button type="button" data-f="kern" aria-pressed="false">GPU faults <em id="n-kern"></em></button>
+      </div>
+      <button type="button" class="jump" id="jump" hidden>Jump to latest</button>
+    </nav>
+    <div class="body">
+      <section class="pane" id="p-req" role="tabpanel"></section>
+      <section class="pane" id="p-slots" role="tabpanel" hidden></section>
+      <section class="pane" id="p-hw" role="tabpanel" hidden></section>
+      <section class="pane logs" id="p-logs" role="tabpanel" hidden>
+        <div class="lstat" id="log-status"></div>
+        <div id="log" role="log" aria-live="off" tabindex="0"></div>
+      </section>
+    </div>
+  </section>
+</main>
+
+<footer class="tail">
+  <button type="button" class="ticker" id="ticker" title="Open the logs (L)"><span id="ticker-t"></span></button>
+  <span class="tot" id="totals"></span>
+  <span class="tot" id="src"></span>
+</footer>
+
+</body>
+</html>
